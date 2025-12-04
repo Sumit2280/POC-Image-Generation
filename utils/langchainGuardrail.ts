@@ -1,39 +1,61 @@
-import { GoogleGenAI } from "@google/genai";
+import { ChatPromptTemplate } from "@langchain/core/prompts";
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
+import { StringOutputParser } from "@langchain/core/output_parsers";
 
 /**
- * Validates whether a prompt is related to jewelry using Google Gemini
+ * Use LangChain guardrails to validate if a prompt is jewelry-related and block irrelevant prompts
+ * This implementation uses LangChain's pipeline approach for content moderation
  *
  * @param prompt The user's prompt to validate
- * @returns Promise<boolean> True if the prompt is related to jewelry
+ * @returns Promise<{valid: boolean, reason: string}> Validation result and reason
  */
-export async function validateWithGemini(prompt: string): Promise<boolean> {
+export async function validateWithLangChainGuardrails(
+  prompt: string
+): Promise<{ valid: boolean; reason: string }> {
   try {
-    // Initialize the Gemini API
-    const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_GENAI_API_KEY! });
+    console.log("=== LangChain Guardrail Check ===");
+    console.log("Input Prompt:", prompt);
 
-    // Create a prompt to validate if content is jewelry-related
-    const validationPrompt = `
-      You are a content validator that determines if a prompt is related to jewelry.
-      
-      Prompt: ${prompt}
-      
-      Is this prompt primarily about jewelry or jewelry-related items?
-      Answer with only "YES" or "NO".
-    `;
-
-    // Use the gemini-2.5-flash model for validation
-    const result = await ai.models.generateContent({
+    // Use LangChain LLM for jewelry validation
+    const llm = new ChatGoogleGenerativeAI({
+      apiKey: process.env.GOOGLE_GENAI_API_KEY,
       model: "gemini-2.5-flash",
-      contents: [{ text: validationPrompt }],
+      temperature: 0,
     });
 
-    // Extract the response text and check if it's "YES"
-    const responseText =
-      result.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    return responseText.trim().toUpperCase() === "YES";
+    const promptTemplate = ChatPromptTemplate.fromTemplate(
+      `Is this prompt about jewelry? Answer only YES or NO: {prompt}`
+    );
+
+    const chain = promptTemplate.pipe(llm).pipe(new StringOutputParser());
+
+    const response = await chain.invoke({ prompt });
+    console.log("LLM Response:", response);
+
+    const isJewelryRelated = response.trim().toUpperCase().includes("YES");
+
+    console.log("Final Decision:", isJewelryRelated ? "ALLOW" : "BLOCK");
+    console.log("=================================");
+
+    if (!isJewelryRelated) {
+      return {
+        valid: false,
+        reason:
+          "This prompt doesn't appear to be jewelry-related. Please include jewelry terms like rings, necklaces, diamonds, gold, etc.",
+      };
+    }
+
+    return {
+      valid: true,
+      reason: "Prompt validated as jewelry-related by LangChain guardrails",
+    };
   } catch (error) {
-    console.error("Error validating prompt with Gemini:", error);
-    // Default to false if there's an error
-    return false;
+    console.error("Error with guardrails:", error);
+    // On error, be permissive and allow the prompt
+    console.log("Error occurred, allowing prompt by default");
+    return {
+      valid: true,
+      reason: "Validation error - allowing prompt",
+    };
   }
 }

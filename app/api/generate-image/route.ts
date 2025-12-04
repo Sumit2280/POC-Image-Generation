@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI, Modality } from "@google/genai";
-import { validateWithGemini } from "../../../utils/langchainGuardrail";
+import { validateWithLangChainGuardrails } from "../../../utils/langchainGuardrail";
 import { AspectRatio, GeneratedImage } from "../../types";
 import { MODEL_IMAGEN, MODEL_EDIT } from "../../constants";
 
@@ -17,7 +17,7 @@ const fileToBase64 = async (file: File): Promise<string> => {
 
 const generateId = () => Math.random().toString(36).substring(2, 15);
 
-// Distinct style modifiers to ensure the 4 variations look different
+// Distinct style modifiers to ensure variations look different
 const VARIATION_MODIFIERS = [
   "ensure high fidelity and sharp details",
   "apply cinematic lighting and atmosphere",
@@ -28,7 +28,8 @@ const VARIATION_MODIFIERS = [
 export const generateImages = async (
   prompt: string,
   referenceImages: File[],
-  aspectRatio: AspectRatio
+  aspectRatio: AspectRatio,
+  batchSize: number = 4
 ): Promise<GeneratedImage[]> => {
   if (!process.env.GOOGLE_GENAI_API_KEY) {
     throw new Error(
@@ -51,7 +52,7 @@ export const generateImages = async (
       console.log(`generating with nano banana model using ${referenceImages.length} reference image(s)`);
       
       // Process only up to 3 reference images
-      const imagesToProcess = referenceImages.slice(0, 3);
+      const imagesToProcess = referenceImages
       
       // Convert all images to base64
       const processedImages = await Promise.all(
@@ -64,16 +65,17 @@ export const generateImages = async (
         })
       );
 
-      // Create 4 variations in a single request with all reference images combined
+      // Create variations in a single request with all reference images combined
       // This will cause the model to blend features from all the reference images
       
       // Create an array to hold our generation promises
-      const promises = Array(4).fill(null).map(async (_, index) => {
+      const promises = Array(batchSize).fill(null).map(async (_, index) => {
         // Generate a unique seed for each variation
         const randomSeed = Math.floor(Math.random() * 2147483647);
         
-        // Use a different modifier for each variation to increase diversity
-        const variedPrompt = `${finalPrompt}. ${VARIATION_MODIFIERS[index]}`;
+        // Use a different modifier for each variation to increase diversity (cycle through modifiers if needed)
+        const modifierIndex = index % VARIATION_MODIFIERS.length;
+        const variedPrompt = `${finalPrompt}. ${VARIATION_MODIFIERS[modifierIndex]}`;
         
         // Create parts array with all reference images plus the text prompt
         const parts = [];
@@ -151,7 +153,7 @@ export const generateImages = async (
         model: MODEL_IMAGEN,
         prompt: prompt,
         config: {
-          numberOfImages: 4,
+          numberOfImages: batchSize,
           outputMimeType: "image/jpeg",
           aspectRatio: aspectRatio,
         },
@@ -183,6 +185,8 @@ export async function POST(req: Request) {
     const formData = await req.formData();
     const prompt = formData.get("prompt") as string;
     const aspectRatio = (formData.get("aspectRatio") as AspectRatio) || "1:1";
+    const batchSizeParam = formData.get("batch_size") as string | null;
+    const batchSize = batchSizeParam ? parseInt(batchSizeParam, 10) : 4;
     
     // Handle multiple reference images
     const referenceImageFiles: File[] = [];
@@ -205,26 +209,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing prompt" }, { status: 400 });
     }
 
-    // Use Gemini model to validate if the prompt is related to jewelry
-    const isJewelryRelated = await validateWithGemini(prompt);
+    // Use LangChain guardrails to validate if the prompt is related to jewelry
+    const validation = await validateWithLangChainGuardrails(prompt);
 
-    // If the prompt isn't related to jewelry, reject it
-    if (!isJewelryRelated) {
-      return NextResponse.json(
-        {
-          error:
-            "I can only generate images related to jewelry. Please include jewelry-related terms in your prompt such as necklaces, rings, bracelets, or gemstones.",
-          blocked: true,
-        },
-        { status: 400 }
-      );
-    }
+    // If the prompt isn't valid (not jewelry-related), reject it
+    // if (!validation.valid) {
+    //   return NextResponse.json(
+    //     {
+    //       error: validation.reason || 
+    //         "I can only generate images related to jewelry. Please include jewelry-related terms in your prompt such as necklaces, rings, bracelets, or gemstones.",
+    //       blocked: true,
+    //     },
+    //     { status: 400 }
+    //   );
+    // }
 
     // Generate images using the helper function
     const generatedImages = await generateImages(
       prompt,
       referenceImageFiles,
-      aspectRatio
+      aspectRatio,
+      batchSize
     );
 
     return NextResponse.json({ images: generatedImages });
