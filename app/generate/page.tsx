@@ -238,7 +238,7 @@ export default function HomePage() {
           )}
         </div>
 
-        <div className="flex flex-col gap-2">
+        {/* <div className="flex flex-col gap-2">
           <label className="text-sm font-medium">
             Aspect Ratio:
           </label>
@@ -253,7 +253,7 @@ export default function HomePage() {
             <option value="4:3">Standard (4:3)</option>
             <option value="3:4">Portrait (3:4)</option>
           </select>
-        </div>
+        </div> */}
 
         <div>
           <div className="flex items-center gap-2 mb-2">
